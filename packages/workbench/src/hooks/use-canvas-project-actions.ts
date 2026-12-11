@@ -3,7 +3,7 @@ import { toast } from "sonner";
 import { workbenchMessageOptions } from "@workbench/components/ui/sonner";
 import type { ScopeBinding } from "@infinite-canvas/plugin-sdk/runtime";
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { createProject as createCanvasProject, deleteProjects as deleteCanvasProjects, renameProject as renameCanvasProject } from "@workbench/lib/canvas/project-actions";
+import { createProject as createCanvasProject, deleteProjects as deleteCanvasProjects, renameProject as renameCanvasProject, type InitialCanvasProject } from "@workbench/lib/canvas/project-actions";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
 import { ArchivePublishError, copyCanvasProject } from "@workbench/lib/canvas/work-archive";
 import { usePluginViewScope } from "./use-plugin-view-scope";
@@ -17,13 +17,15 @@ export function useCanvasProjectActions(viewKey: string, parentSignal?: AbortSig
         console.error("[canvas] project action", error);
         if (!binding.signal.aborted && !(error instanceof PluginError && ["PLUGIN_INACTIVE", "PLUGIN_SCOPE_CLOSED", "PLUGIN_PROJECT_CHANGED"].includes(error.code))) toast.error(text, workbenchMessageOptions.error);
     }, []);
-    const createProject = useCallback(async (title: string) => {
+    const createProject = useCallback(async (title: string, prepare?: () => Promise<InitialCanvasProject>) => {
         if (!scope || scope.signal.aborted || pending.current?.scope === scope) return null;
         const request = { scope };
         pending.current = request;
         setCreatingScope(scope);
         try {
-            const projectId = await createCanvasProject(title);
+            const initial = prepare && await prepare();
+            if (scope.signal.aborted) return null;
+            const projectId = await createCanvasProject(title, initial);
             return scope.signal.aborted ? null : projectId;
         } catch (error) {
             reportFailure(error, scope, "暂时无法保存画布，请重试。");

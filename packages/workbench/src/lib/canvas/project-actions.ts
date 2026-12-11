@@ -1,5 +1,5 @@
 import { PluginError } from "@infinite-canvas/shared/plugins";
-import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
+import { useCanvasStore, type CanvasProject } from "@workbench/stores/canvas/use-canvas-store";
 
 const deletions = new Map<string, Promise<void>>();
 
@@ -29,10 +29,13 @@ function deleteProject(projectId: string) {
     return deletion;
 }
 
-export async function createProject(title: string) {
-    if (!useCanvasStore.getState().hydrated) throw new PluginError("PLUGIN_OPERATION_FAILED");
-    const projectId = useCanvasStore.getState().createProject(title);
-    await useCanvasStore.getState().flush(projectId);
+export type InitialCanvasProject = Pick<CanvasProject, "nodes" | "connections" | "viewport">;
+
+export async function createProject(title: string, initial?: InitialCanvasProject) {
+    const store = useCanvasStore.getState();
+    if (!store.hydrated) throw new PluginError("PLUGIN_OPERATION_FAILED");
+    const projectId = initial ? store.importProject({ ...initial, title }) : store.createProject(title);
+    await store.flush(projectId);
     return projectId;
 }
 

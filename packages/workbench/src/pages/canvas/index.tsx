@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { Button } from "@infinite-canvas/plugin-sdk/ui/button";
-import { Download, FileUp, LoaderCircle, Plus } from "lucide-react";
+import { Download, FileUp, LoaderCircle, Plus, Workflow } from "lucide-react";
 import { toast } from "sonner";
 
 import { ArchivePublishError, importProjectArchive } from "@workbench/lib/canvas/work-archive";
+import { createWorkflowExample, exampleProjectTitle } from "@workbench/lib/canvas/workflow-example";
 import { CanvasDeleteProjectsDialog } from "@workbench/components/canvas/canvas-delete-projects-dialog";
 import { CanvasProjectCard } from "@workbench/components/canvas/canvas-project-card";
 import { useCanvasStore } from "@workbench/stores/canvas/use-canvas-store";
@@ -38,6 +39,11 @@ export default function CanvasPage() {
         const id = await createProject(`崇伍无限画布 ${useCanvasStore.getState().projects.length + 1}`);
         if (id && !scope.signal.aborted) navigate(`/canvas/${id}${query}`);
     }, [agentQuery, createProject, navigate, scope]);
+    const createExampleAndEnter = async () => {
+        if (!scope || scope.signal.aborted) return;
+        const id = await createProject(exampleProjectTitle, createWorkflowExample);
+        if (id && !scope.signal.aborted) navigate(`/canvas/${id}`);
+    };
     const importCanvas = async (file?: File) => {
         if (!file || !scope || scope.signal.aborted) return;
         try {
@@ -93,6 +99,9 @@ export default function CanvasPage() {
                         <Button variant="outline" disabled={!hydrated} onClick={() => inputRef.current?.click()}>
                             <FileUp className="size-4" />导入画布
                         </Button>
+                        {import.meta.env.VITE_CHONGWU_LOCAL === "1" && <Button variant="outline" disabled={!hydrated || creating} onClick={createExampleAndEnter}>
+                            <Workflow className="size-4" />创建工作流示例
+                        </Button>}
                         <Button disabled={!hydrated || creating} aria-busy={creating} onClick={createAndEnter}>
                             {creating ? <LoaderCircle className="size-4 animate-spin" /> : <Plus className="size-4" />}新建画布
                         </Button>

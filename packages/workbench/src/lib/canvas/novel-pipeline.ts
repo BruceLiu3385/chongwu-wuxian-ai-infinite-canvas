@@ -15,7 +15,7 @@ import { bindHostActions, hostContext } from "./host-actions";
 import { makeNovelStage, NOVEL_STAGES, novelStages, positionNovelChild, type NovelStage } from "./novel-graph";
 import { defaultNovelTextProvider, generateNovelScreenplay, generateNovelStoryboard, selectNovelText, suggestNovelCharacters, type NovelTextProvider } from "./novel-script";
 import { formatNovelScreenplay } from "./novel-screenplay";
-import { ensureNovelShotImage, fingerprintNovelValue as fingerprint, getNovelShotImage, hasNovelMediaTask, novelChildren, novelConnect, novelDesignLinkOps, novelShotTitle, readyNovelMedia, syncNovelShots } from "./novel-images";
+import { ensureNovelShotImage, fingerprintNovelValue as fingerprint, getNovelShotImage, hasNovelMediaTask, isNovelPlannedVideo, novelChildren, novelConnect, novelDesignLinkOps, novelShotTitle, readyNovelMedia, syncNovelShots } from "./novel-images";
 import { registerCanvasNodeAsset } from "./register-canvas-asset";
 import { hasNovelShotPrompt, novelShotImagePrompt, novelShotVideoPrompt } from "./novel-shot-prompts";
 import { getNovelShotImageRoute } from "./novel-image-route";
@@ -221,12 +221,20 @@ async function shotVideoTarget(session: CanvasSession, { node, card }: ReturnTyp
     const prompt = novelShotVideoPrompt(shot, referenceOnly && !source.series ? identity : [], true, referenceOnly,
         Boolean(source.series?.location || source.series?.props.length));
     const inputs = [frameKey, prompt, shot.seconds];
-    const key = await fingerprint(source.series ? novelSeriesMediaInputs(source.series, prompt, "", source.image && frameKey ? { id: source.image.id, key: frameKey } : undefined)
+    const frame = source.image && frameKey ? { id: source.image.id, key: frameKey } : undefined;
+    const key = await fingerprint(source.series ? novelSeriesMediaInputs(source.series, prompt, "", frame)
         : referenceOnly ? ["reference", prompt, shot.seconds, identity]
         : identity.length ? [...inputs, identity.map(({ id, key }) => ({ id, key }))] : inputs);
     const legacyKey = !source.series && !referenceOnly && !identity.length ? await fingerprint([await fingerprint([index, shot.title, shot.imagePrompt]), ...inputs]) : undefined;
     const outputs = novelChildren(session, node.id, CanvasNodeType.Video).filter(item => item.metadata?.novelOrigin?.stageId === node.id);
-    const output = outputs.find(item => item.metadata?.novelOrigin?.key === key || (legacyKey && item.metadata?.novelOrigin?.key === legacyKey));
+    let output = outputs.find(item => item.metadata?.novelOrigin?.key === key || (legacyKey && item.metadata?.novelOrigin?.key === legacyKey));
+    const composerModel = "cw-muse-native::muse-video";
+    const composerOutput = !output && source.series && outputs.find(item => item.metadata?.novelOrigin?.key === node.id &&
+        item.metadata.model === composerModel && item.metadata.novelSeriesMedia?.signature);
+    if (source.series && composerOutput) {
+        const signature = await fingerprint(novelSeriesMediaInputs(source.series, prompt, composerModel, frame));
+        if (composerOutput.metadata?.novelSeriesMedia?.signature === signature) output = composerOutput;
+    }
     return { ...source, key, prompt, referenceOnly, outputs, output };
 }
 
@@ -241,17 +249,27 @@ async function createShotVideo(session: CanvasSession, { node, card }: ReturnTyp
     }
     const graph = session.getSnapshot();
     const anchor = target.image ?? node;
-    const child = positionNovelChild(createCanvasNode(CanvasNodeType.Video, anchor.position, {
-        model, prompt: target.prompt, composerContent: target.prompt, count: 1,
+    // A planned clip already has downstream links. Bind the first job to that node when it is still empty.
+    const planned = novelChildren(session, node.id, CanvasNodeType.Video).find(output => isNovelPlannedVideo(output, node.id));
+    const title = novelShotTitle(shot, index) + " · 视频";
+    const metadata: NonNullable<CanvasNodeData["metadata"]> = {
+        model: model ?? planned?.metadata?.model, prompt: target.prompt, composerContent: target.prompt, count: 1,
         videoMode: target.referenceOnly ? "reference" : target.identity.length ? "first_ref" : "frames", seconds: String(shot.seconds),
         ...(target.referenceOnly && shot.production && (shot.production.narration.trim() || shot.production.dialogue.some(line => line.text.trim())) && { generateAudio: "true" }),
         novelOrigin: { stageId: node.id, key: target.key, index, shot },
-    }), anchor, graph.nodes);
-    child.title = novelShotTitle(shot, index) + " · 视频";
+    };
+    const child = planned ?? positionNovelChild(createCanvasNode(CanvasNodeType.Video, anchor.position, metadata), anchor, graph.nodes);
+    const inputs = new Set([node.id, ...target.identity.map(reference => reference.id)]);
+    if (target.image) inputs.add(target.image.id);
+    const inbound = graph.connections.filter(edge => edge.toNodeId === child.id);
+    const linked = new Set(inbound.map(edge => edge.fromNodeId));
+    const priorFrames = new Set(graph.nodes.filter(item => item.type === CanvasNodeType.Image && item.metadata?.novelOrigin?.stageId === node.id).map(item => item.id));
+    const outdated = inbound.filter(edge => priorFrames.has(edge.fromNodeId) && !inputs.has(edge.fromNodeId)).map(edge => edge.id);
     await commit(session, [
-        { type: "add_node", node: child }, novelConnect(node.id, child.id),
-        ...(target.image ? [novelConnect(target.image.id, child.id)] : []),
-        ...target.identity.map(reference => novelConnect(reference.id, child.id)),
+        planned ? { type: "update_node", id: child.id, patch: { title }, metadata }
+            : { type: "add_node", node: { ...child, title } },
+        ...(outdated.length ? [{ type: "delete_connections" as const, ids: outdated }] : []),
+        ...[...inputs].filter(id => !linked.has(id)).map(id => novelConnect(id, child.id)),
     ]);
     return currentNode(session, child.id);
 }

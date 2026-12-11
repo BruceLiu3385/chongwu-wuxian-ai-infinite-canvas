@@ -3,6 +3,7 @@ import type { ReadonlyCanvasNode } from "@infinite-canvas/plugin-sdk";
 import { CanvasNodeType, NOVEL_NODE_TYPES, type CanvasConnection, type CanvasNodeData, type CanvasNovelShot } from "@infinite-canvas/shared/canvas/schema/canvas";
 import type { CanvasDocumentOp } from "@infinite-canvas/shared/canvas/ops/apply";
 import { sha256 } from "@infinite-canvas/shared/utils/sha256";
+import { hasNodeMedia } from "@workbench/lib/media-source";
 import type { CanvasSession } from "./canvas-session";
 import { createCanvasNode } from "./canvas-node-factory";
 import { hostContext } from "./host-actions";
@@ -32,6 +33,12 @@ export function readyNovelMedia(session: CanvasSession, node: CanvasNodeData | u
 export function hasNovelMediaTask(node: ReadonlyCanvasNode) {
     const data = node.metadata;
     return !!(data?.status === "loading" || data?.webVideoSubmissionId || data?.webVideoTask || data?.tasks?.length);
+}
+
+export function isNovelPlannedVideo(node: ReadonlyCanvasNode, shotId: string) {
+    const origin = node.metadata?.novelOrigin;
+    return node.type === CanvasNodeType.Video && origin?.stageId === shotId && origin.key === shotId &&
+        node.metadata?.status === "idle" && !hasNodeMedia(node) && !hasNovelMediaTask(node);
 }
 
 export function novelConnect(fromNodeId: string, toNodeId: string): CanvasDocumentOp {
@@ -93,10 +100,11 @@ export async function syncNovelShots(session: CanvasSession, storyboardId: strin
                     const prompt = novelShotImagePrompt(shot);
                     const imageChanged = novelShotImagePrompt(asset.shot) !== prompt;
                     if (child.type === CanvasNodeType.Image && imageChanged) {
-                        const edges = connections.filter(edge => edge.fromNodeId === child.id || edge.toNodeId === child.id);
-                        const canUpdate = edges.length === 1 && !readyNovelMedia(session, child, "image") && !hasNovelMediaTask(child);
+                        const otherLinks = connections.some(edge => (edge.toNodeId === child.id && edge.fromNodeId !== node.id) ||
+                            (edge.fromNodeId === child.id && !nodes.some(candidate => candidate.id === edge.toNodeId && isNovelPlannedVideo(candidate, node.id))));
+                        const canUpdate = !otherLinks && !readyNovelMedia(session, child, "image") && !hasNovelMediaTask(child);
                         if (canUpdate) {
-                            ops.push({ type: "update_node", id: child.id, patch: { title: novelShotTitle(shot, index) }, metadata: {
+                            ops.push({ type: "update_node", id: child.id, patch: { title: `${novelShotTitle(shot, index)} · 首帧` }, metadata: {
                                 prompt, composerContent: prompt, status: "idle", errorDetails: undefined,
                                 novelOrigin: { ...asset, index, shot },
                             } });
@@ -105,7 +113,12 @@ export async function syncNovelShots(session: CanvasSession, storyboardId: strin
                         }
                     }
                     if (child.type === CanvasNodeType.Video && (imageChanged || novelShotVideoPrompt(asset.shot) !== novelShotVideoPrompt(shot) || asset.shot.seconds !== shot.seconds)) {
-                        if (readyNovelMedia(session, child, "video")) {
+                        if (isNovelPlannedVideo(child, node.id)) {
+                            const prompt = novelShotVideoPrompt(shot);
+                            ops.push({ type: "update_node", id: child.id, patch: { title: `${novelShotTitle(shot, index)} · 视频` }, metadata: {
+                                prompt, composerContent: prompt, seconds: String(shot.seconds), novelOrigin: { ...asset, index, shot },
+                            } });
+                        } else if (readyNovelMedia(session, child, "video")) {
                             ops.push({ type: "update_node", id: child.id, patch: { title: `${novelShotTitle(asset.shot, asset.index ?? index)} · 历史成片` } });
                         }
                     }
