@@ -1,0 +1,17 @@
+[data-connection-flow] {
+    stroke-dasharray: 6px 8px;
+    stroke-linecap: round;
+    animation: canvas-connection-flow 800ms linear infinite;
+}
+
+@keyframes canvas-connection-flow {
+    to {
+        stroke-dashoffset: -14px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    [data-connection-flow] {
+        animation: none;
+    }
+}
